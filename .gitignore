@@ -1,0 +1,13 @@
+node_modules
+.next
+out
+dist
+.DS_Store
+*.log
+.env
+.env.*
+next-env.d.ts
+tsconfig.tsbuildinfo
+uploads/
+*.tar.gz
+money-note-src.tar.gz
