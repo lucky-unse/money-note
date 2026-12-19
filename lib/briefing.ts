@@ -18,12 +18,25 @@ import {
 } from "./kst";
 import {
   fetchNaverIndex,
+  fetchNaverIndustries,
+  fetchNaverIndustryMap,
   fetchNaverMainNews,
   fetchNaverMovers,
+  fetchNaverStockIndustryCodes,
   fetchNaverThemes,
   fetchNaverWatchQuotes,
 } from "./naver";
 import { fetchGoogleNews } from "./rss";
+import {
+  CRYPTO_SECTORS,
+  US_NAMES,
+  US_SECTORS,
+  applyTags,
+  cryptoSymbol,
+  cryptoTagsFor,
+  krTagsFor,
+  usTagsFor,
+} from "./tags";
 import type { Briefing, MarketId, NewsItem, Quote, SectorGroup } from "./types";
 import { fetchUsdKrw, fetchYahooQuotes } from "./yahoo";
 import { settled } from "./http";
@@ -31,35 +44,13 @@ import { settled } from "./http";
 const BRIEFING_TTL_MS = 6 * 60 * 1000;
 
 const KR_WATCH = [
-  { code: "005930", name: "삼성전자", theme: "반도체" },
-  { code: "000660", name: "SK하이닉스", theme: "반도체" },
-  { code: "005380", name: "현대차", theme: "자동차" },
-  { code: "012450", name: "한화에어로스페이스", theme: "방산" },
-  { code: "196170", name: "알테오젠", theme: "바이오" },
-  { code: "086520", name: "에코프로", theme: "2차전지" },
+  { code: "005930", name: "삼성전자" },
+  { code: "000660", name: "SK하이닉스" },
+  { code: "005380", name: "현대차" },
+  { code: "012450", name: "한화에어로스페이스" },
+  { code: "196170", name: "알테오젠" },
+  { code: "086520", name: "에코프로" },
 ];
-
-const US_NAMES: Record<string, string> = {
-  "^GSPC": "S&P 500",
-  "^IXIC": "나스닥",
-  "^DJI": "다우",
-  "^VIX": "VIX",
-  "^TNX": "미 10년물",
-  NVDA: "엔비디아",
-  AMD: "AMD",
-  AVGO: "브로드컴",
-  SOXL: "SOXL",
-  SOXX: "SOXX",
-  AAPL: "애플",
-  MSFT: "마이크로소프트",
-  META: "메타",
-  GOOGL: "알파벳",
-  AMZN: "아마존",
-  TSLA: "테슬라",
-  PLTR: "팔란티어",
-  COIN: "코인베이스",
-  MSTR: "스트래티지",
-};
 
 function stamp(storedAt: number) {
   return {
@@ -86,9 +77,7 @@ function newsFromGoogle(items: NewsItem[]): NewsItem[] {
 }
 
 async function krNews(): Promise<NewsItem[]> {
-  const google = await settled(
-    fetchGoogleNews("코스피 OR 주도주 OR 특징주", 14),
-  );
+  const google = await settled(fetchGoogleNews("코스피 OR 주도주 OR 특징주", 14));
   if (google && google.length) return newsFromGoogle(google);
   const naver = await settled(fetchNaverMainNews(10));
   const now = Date.now();
@@ -102,8 +91,25 @@ async function krNews(): Promise<NewsItem[]> {
   }));
 }
 
+function topMovers(stocks: Quote[], limit = 3): Quote[] {
+  return [...stocks]
+    .sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999))
+    .slice(0, limit);
+}
+
+function tagKrQuote(
+  quote: Quote,
+  industryMap: Map<string, { name: string; changePct: number | null }>,
+  industryCodes: Map<string, string>,
+  themeByCode: Map<string, string>,
+): Quote {
+  const industryName = industryMap.get(industryCodes.get(quote.symbol) ?? "")?.name;
+  const themeName = quote.theme || themeByCode.get(quote.symbol);
+  return applyTags(quote, krTagsFor(quote.symbol, industryName, themeName), quote.sectorIds);
+}
+
 async function buildKr(): Promise<Briefing> {
-  const [kospiNaver, kosdaqNaver, yahoo, themes, movers, watch, news] = await Promise.all([
+  const [kospiNaver, kosdaqNaver, yahoo, themes, industries, industryMap, movers, watch, news] = await Promise.all([
     fetchNaverIndex("KOSPI"),
     fetchNaverIndex("KOSDAQ"),
     fetchYahooQuotes(["^KS11", "^KQ11", "KRW=X"], {
@@ -111,7 +117,9 @@ async function buildKr(): Promise<Briefing> {
       "^KQ11": "코스닥",
       "KRW=X": "원/달러",
     }),
-    settled(fetchNaverThemes(5)),
+    settled(fetchNaverThemes(8)),
+    settled(fetchNaverIndustries(6)),
+    settled(fetchNaverIndustryMap()),
     settled(fetchNaverMovers()),
     settled(fetchNaverWatchQuotes(KR_WATCH)),
     krNews(),
@@ -129,24 +137,66 @@ async function buildKr(): Promise<Briefing> {
     },
   ];
 
+  const liveThemes = themes ?? [];
+  const liveIndustries = industries ?? [];
+  const leadingSectors = (liveThemes.length ? liveThemes : liveIndustries).map((sector) => ({
+    ...sector,
+    stocks: sector.stocks.slice(0, 3),
+  }));
+
+  const themeByCode = new Map<string, string>();
+  for (const sector of liveThemes) {
+    for (const stock of sector.stocks) {
+      if (!themeByCode.has(stock.symbol)) themeByCode.set(stock.symbol, sector.name);
+    }
+  }
+
   const watchQuotes = (watch ?? []).map((quote) => {
     const meta = KR_WATCH.find((item) => item.code === quote.symbol);
-    return meta ? { ...quote, name: meta.name, hint: meta.theme } : quote;
+    return meta ? { ...quote, name: meta.name } : quote;
   });
+
+  const uniqueCodes = [
+    ...watchQuotes.map((q) => q.symbol),
+    ...(movers ?? []).map((q) => q.symbol),
+    ...liveThemes.flatMap((sector) => sector.stocks.map((q) => q.symbol)),
+    ...liveIndustries.flatMap((sector) => sector.stocks.map((q) => q.symbol)),
+  ];
+  const industryCodes = (await settled(fetchNaverStockIndustryCodes(uniqueCodes))) ?? new Map<string, string>();
+  const industriesByCode = industryMap ?? new Map<string, { name: string; changePct: number | null }>();
+
+  const taggedLeading = leadingSectors.map((sector) => ({
+    ...sector,
+    stocks: sector.stocks.map((quote) => tagKrQuote(quote, industriesByCode, industryCodes, themeByCode)),
+  }));
+  const taggedWatch = watchQuotes.map((quote) => tagKrQuote(quote, industriesByCode, industryCodes, themeByCode));
+  const taggedMovers = (movers ?? []).map((quote) => tagKrQuote(quote, industriesByCode, industryCodes, themeByCode));
+  const taggedIndustries = liveIndustries.map((sector) => ({
+    ...sector,
+    stocks: sector.stocks.map((quote) => tagKrQuote(quote, industriesByCode, industryCodes, themeByCode)),
+  }));
+
   const watchAvg =
-    watchQuotes.length > 0
-      ? watchQuotes.reduce((sum, s) => sum + (s.changePct ?? 0), 0) / watchQuotes.length
+    taggedWatch.length > 0
+      ? taggedWatch.reduce((sum, s) => sum + (s.changePct ?? 0), 0) / taggedWatch.length
       : null;
 
-  const liveThemes = themes ?? [];
+  const taggedThemeLists = liveThemes.map((sector) => ({
+    ...sector,
+    stocks: sector.stocks
+      .slice(0, 4)
+      .map((quote) => tagKrQuote(quote, industriesByCode, industryCodes, themeByCode)),
+  }));
+
   const sectors: SectorGroup[] = [
-    ...liveThemes,
+    ...taggedThemeLists,
+    ...taggedIndustries.slice(0, 4),
     {
       id: "core-watch",
       name: "대표 종목",
       changePct: watchAvg,
       note: "삼성전자 · SK하이닉스 · 현대차 · 한화에어로 · 알테오젠 · 에코프로",
-      stocks: watchQuotes,
+      stocks: taggedWatch,
     },
   ];
 
@@ -157,8 +207,9 @@ async function buildKr(): Promise<Briefing> {
     stale: false,
     sessionLabel: krSessionLabel(storedAt),
     summary,
+    leadingSectors: taggedLeading,
     sectors,
-    movers: movers ?? [],
+    movers: taggedMovers,
     calendar: upcomingEvents("kr", storedAt),
     news,
     links: [
@@ -168,7 +219,7 @@ async function buildKr(): Promise<Briefing> {
     ],
     notes: [
       "국장 시세는 네이버 금융·Yahoo Finance 공개 시세를 사용하며 지연될 수 있습니다.",
-      "주도 테마는 네이버 테마 등락률 기준입니다.",
+      "주도섹터는 네이버 테마·업종 등락률과 구성 종목 시세를 기준으로 합니다.",
     ],
     sources: ["네이버 금융", "Yahoo Finance", "Google 뉴스", "DART"],
   };
@@ -181,53 +232,57 @@ async function buildUs(): Promise<Briefing> {
     "^DJI",
     "^VIX",
     "^TNX",
-    "NVDA",
-    "AMD",
-    "AVGO",
-    "SOXL",
+    ...US_SECTORS.flatMap((sector) => sector.symbols),
     "SOXX",
-    "AAPL",
-    "MSFT",
-    "META",
-    "GOOGL",
-    "AMZN",
-    "TSLA",
-    "PLTR",
+    "SMH",
     "COIN",
     "MSTR",
+    "SOXS",
+    "SQQQ",
   ];
   const [quotes, news] = await Promise.all([
     fetchYahooQuotes(symbols, US_NAMES),
     settled(fetchGoogleNews("미국증시 OR 나스닥 OR 엔비디아", 14)),
   ]);
-  const map = new Map(quotes.map((q) => [q.symbol, withUsHref(q)]));
-  const pick = (symbol: string) => map.get(symbol) ?? emptyQuote(symbol, US_NAMES[symbol] ?? symbol);
+  const map = new Map(
+    quotes.map((q) => {
+      const hrefQuote = withUsHref(q);
+      const tagged = q.symbol.startsWith("^") ? hrefQuote : applyTags(hrefQuote, usTagsFor(q.symbol));
+      return [q.symbol, tagged] as const;
+    }),
+  );
+  const pick = (symbol: string) => {
+    const quote = map.get(symbol) ?? emptyQuote(symbol, US_NAMES[symbol] ?? symbol);
+    if (symbol.startsWith("^")) return quote;
+    return applyTags(quote, usTagsFor(symbol));
+  };
 
-  const sectors: SectorGroup[] = [
-    {
-      id: "semi",
-      name: "반도체 · AI",
-      changePct: avgPct(["NVDA", "AMD", "AVGO", "SOXL", "SOXX"].map(pick)),
-      stocks: ["NVDA", "AMD", "AVGO", "SOXL", "SOXX"].map(pick),
-    },
-    {
-      id: "bigtech",
-      name: "빅테크",
-      changePct: avgPct(["AAPL", "MSFT", "META", "GOOGL", "AMZN"].map(pick)),
-      stocks: ["AAPL", "MSFT", "META", "GOOGL", "AMZN"].map(pick),
-    },
-    {
-      id: "proxy",
-      name: "EV · 우주 · 크립토 프록시",
-      changePct: avgPct(["TSLA", "PLTR", "COIN", "MSTR"].map(pick)),
-      stocks: ["TSLA", "PLTR", "COIN", "MSTR"].map(pick),
-    },
-  ];
+  const leadingSectors: SectorGroup[] = US_SECTORS.map((sector) => {
+    const stocks = sector.symbols.map((symbol) =>
+      applyTags(pick(symbol), usTagsFor(symbol), [sector.id]),
+    );
+    return {
+      id: sector.id,
+      name: sector.name,
+      changePct: avgPct(stocks),
+      stocks: topMovers(stocks, 3),
+    };
+  }).sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999));
 
-  const movers = ["NVDA", "AMD", "AVGO", "AAPL", "MSFT", "META", "TSLA", "PLTR", "COIN", "MSTR"]
-    .map(pick)
+  const sectors: SectorGroup[] = US_SECTORS.map((sector) => {
+    const stocks = sector.symbols.map((symbol) => applyTags(pick(symbol), usTagsFor(symbol), [sector.id]));
+    return {
+      id: sector.id,
+      name: sector.name,
+      changePct: avgPct(stocks),
+      stocks,
+    };
+  });
+
+  const movers = [...new Set(US_SECTORS.flatMap((sector) => sector.symbols).concat(["COIN", "MSTR"]))]
+    .map((symbol) => pick(symbol))
     .sort((a, b) => Math.abs(b.changePct ?? 0) - Math.abs(a.changePct ?? 0))
-    .slice(0, 6);
+    .slice(0, 8);
 
   const storedAt = Date.now();
   return {
@@ -242,6 +297,7 @@ async function buildUs(): Promise<Briefing> {
         currency: symbol === "^TNX" ? "PCT" : symbol === "^VIX" ? "POINT" : "INDEX",
       };
     }),
+    leadingSectors,
     sectors,
     movers,
     calendar: upcomingEvents("us", storedAt),
@@ -250,7 +306,7 @@ async function buildUs(): Promise<Briefing> {
       { label: "Yahoo Finance", href: "https://finance.yahoo.com/" },
       { label: "나스닥", href: "https://www.nasdaq.com/" },
     ],
-    notes: ["미장 시세는 Yahoo Finance 공개 차트 API 기준이며 지연될 수 있습니다."],
+    notes: ["미장 시세는 Yahoo Finance 공개 차트 API 기준이며 지연될 수 있습니다.", "주도섹터 평균 등락률은 구성 종목의 실시간 등락률 평균입니다."],
     sources: ["Yahoo Finance", "Google 뉴스"],
   };
 }
@@ -270,12 +326,15 @@ async function buildCrypto(): Promise<Briefing> {
   const tickers = await fetchUpbitTickers(krwMarkets.map((m) => m.market));
   const tickerMap = new Map(tickers.map((t) => [t.market, t]));
 
+  const tagCoin = (quote: Quote, sectorIds?: string[]) =>
+    applyTags(quote, cryptoTagsFor(quote.symbol, quote.name), sectorIds);
+
   const btc = tickerMap.get("KRW-BTC");
   const eth = tickerMap.get("KRW-ETH");
-  const btcQuote = btc ? upbitQuote(btc, "비트코인") : emptyQuote("KRW-BTC", "비트코인");
-  const ethQuote = eth ? upbitQuote(eth, "이더리움") : emptyQuote("KRW-ETH", "이더리움");
+  const btcQuote = tagCoin(btc ? upbitQuote(btc, "비트코인") : emptyQuote("KRW-BTC", "비트코인"));
+  const ethQuote = tagCoin(eth ? upbitQuote(eth, "이더리움") : emptyQuote("KRW-ETH", "이더리움"));
 
-  const binanceQuote: Quote = {
+  const binanceQuote: Quote = tagCoin({
     id: "BTCUSDT",
     name: "BTC/USDT",
     symbol: "BTCUSDT",
@@ -284,7 +343,7 @@ async function buildCrypto(): Promise<Briefing> {
     changePct: binanceBtc?.changePct ?? null,
     currency: "USDT",
     href: "https://www.binance.com/en/trade/BTC_USDT",
-  };
+  });
 
   let kimchi = null;
   if (btc && binanceBtc?.price && usdKrw) {
@@ -300,7 +359,7 @@ async function buildCrypto(): Promise<Briefing> {
 
   const ranked = tickers
     .map((ticker) => {
-      const quote = upbitQuote(ticker, nameMap.get(ticker.market) ?? ticker.market);
+      const quote = tagCoin(upbitQuote(ticker, nameMap.get(ticker.market) ?? ticker.market));
       return {
         ...quote,
         volumeLabel: formatEokFromKrw(ticker.acc_trade_price_24h),
@@ -308,6 +367,36 @@ async function buildCrypto(): Promise<Briefing> {
       };
     })
     .filter((q) => q.price != null);
+
+  const quoteBySymbol = new Map(ranked.map((quote) => [cryptoSymbol(quote.symbol), quote]));
+
+  const leadingSectors: SectorGroup[] = CRYPTO_SECTORS.map((sector) => {
+    const stocks = sector.symbols
+      .map((symbol) => quoteBySymbol.get(symbol))
+      .filter((quote): quote is NonNullable<typeof quote> => quote != null)
+      .map((quote) => tagCoin(quote, [sector.id]));
+    return {
+      id: sector.id,
+      name: sector.name,
+      changePct: avgPct(stocks),
+      stocks: topMovers(stocks, 3),
+    };
+  })
+    .filter((sector) => sector.stocks.length > 0)
+    .sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999));
+
+  const sectorLists: SectorGroup[] = CRYPTO_SECTORS.map((sector) => {
+    const stocks = sector.symbols
+      .map((symbol) => quoteBySymbol.get(symbol))
+      .filter((quote): quote is NonNullable<typeof quote> => quote != null)
+      .map((quote) => tagCoin(quote, [sector.id]));
+    return {
+      id: sector.id,
+      name: sector.name,
+      changePct: avgPct(stocks),
+      stocks,
+    };
+  }).filter((sector) => sector.stocks.length > 0);
 
   const topVolume = [...ranked]
     .sort((a, b) => Number(b.hint ?? 0) - Number(a.hint ?? 0))
@@ -317,10 +406,13 @@ async function buildCrypto(): Promise<Briefing> {
     .sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999))
     .slice(0, 8);
 
-  const binanceVolume = binanceMovers.volume.map((q) => ({
-    ...q,
-    volumeLabel: formatUsdVolume(Number(q.hint ?? 0) || null),
-  }));
+  const binanceVolume = binanceMovers.volume.map((q) =>
+    tagCoin({
+      ...q,
+      volumeLabel: formatUsdVolume(Number(q.hint ?? 0) || null),
+    }),
+  );
+  const binanceGainers = binanceMovers.gainers.map((q) => tagCoin(q));
 
   const summary: Quote[] = [
     { ...btcQuote, name: "BTC/KRW" },
@@ -355,7 +447,9 @@ async function buildCrypto(): Promise<Briefing> {
     stale: false,
     sessionLabel: cryptoSessionLabel(),
     summary,
+    leadingSectors,
     sectors: [
+      ...sectorLists,
       {
         id: "upbit-volume",
         name: "업비트 거래대금 상위",
@@ -371,7 +465,7 @@ async function buildCrypto(): Promise<Briefing> {
       },
     ],
     movers: binanceVolume,
-    secondaryMovers: binanceMovers.gainers,
+    secondaryMovers: binanceGainers,
     calendar: upcomingEvents("crypto", storedAt),
     news: newsFromGoogle(news ?? []),
     links: [
@@ -381,6 +475,7 @@ async function buildCrypto(): Promise<Briefing> {
     notes: [
       "김치프리미엄 = 업비트 BTC/KRW ÷ (바이낸스 BTC/USDT × 원/달러) − 1.",
       `바이낸스 주목 코인 출처: ${binanceMovers.source}.`,
+      "코인 주도섹터 평균 등락률은 업비트 KRW 마켓 구성 코인의 24시간 등락률 평균입니다.",
     ],
     sources: ["업비트", binanceMovers.source, "Yahoo Finance", "Alternative.me", "Google 뉴스"],
     fearGreed: fearGreed ?? undefined,

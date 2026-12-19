@@ -1,5 +1,6 @@
 import { decodeHtml, parseNumber } from "./format";
 import { fetchJson, settled } from "./http";
+import { shortIndustryName } from "./tags";
 import type { Quote, SectorGroup } from "./types";
 
 const NAVER_HEADERS = {
@@ -42,6 +43,25 @@ type ThemeDetail = {
 
 type StockList = {
   stocks?: NaverStock[];
+};
+
+type IndustryList = {
+  groups?: Array<{
+    no: number;
+    name: string;
+    changeRate?: string;
+    totalCount?: number;
+  }>;
+};
+
+type IndustryDetail = {
+  stocks?: NaverStock[];
+  groupInfo?: { no?: number; name?: string; changeRate?: string };
+};
+
+type StockIntegration = {
+  industryCode?: string;
+  stockName?: string;
 };
 
 function stockHref(code: string): string {
@@ -95,17 +115,19 @@ export async function fetchNaverIndex(code: "KOSPI" | "KOSDAQ"): Promise<Quote |
   };
 }
 
-export async function fetchNaverThemes(limit = 5): Promise<SectorGroup[]> {
+const SKIP_THEME = /신규상장|우선주|스팩|관리종목|투자주의|투자경고/;
+
+export async function fetchNaverThemes(limit = 8): Promise<SectorGroup[]> {
   const list = await fetchJson<ThemeList>(
-    "https://m.stock.naver.com/api/stocks/theme?page=1&pageSize=12",
+    "https://m.stock.naver.com/api/stocks/theme?page=1&pageSize=16",
     { headers: NAVER_HEADERS },
   );
-  const groups = (list.groups ?? []).slice(0, limit);
+  const groups = (list.groups ?? []).filter((group) => !SKIP_THEME.test(group.name)).slice(0, limit);
   const details = await Promise.all(
     groups.map(async (group) => {
       const detail = await settled(
         fetchJson<ThemeDetail>(
-          `https://m.stock.naver.com/api/stocks/theme/${group.no}?page=1&pageSize=8`,
+          `https://m.stock.naver.com/api/stocks/theme/${group.no}?page=1&pageSize=12`,
           { headers: NAVER_HEADERS },
         ),
       );
@@ -113,17 +135,89 @@ export async function fetchNaverThemes(limit = 5): Promise<SectorGroup[]> {
         .map(toQuote)
         .filter((q): q is Quote => Boolean(q))
         .sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999))
-        .slice(0, 4);
+        .slice(0, 8)
+        .map((quote) => ({
+          ...quote,
+          theme: group.name,
+          sectorIds: [`theme-${group.no}`],
+        }));
       return {
-        id: String(group.no),
+        id: `theme-${group.no}`,
         name: group.name,
         changePct: parseNumber(detail?.groupInfo?.changeRate ?? group.changeRate),
-        note: undefined,
+        note: detail?.themeDescription?.slice(0, 72),
         stocks,
       } satisfies SectorGroup;
     }),
   );
   return details.filter((g) => g.stocks.length > 0);
+}
+
+export async function fetchNaverIndustryMap(): Promise<Map<string, { name: string; changePct: number | null }>> {
+  const list = await fetchJson<IndustryList>(
+    "https://m.stock.naver.com/api/stocks/industry?page=1&pageSize=100",
+    { headers: NAVER_HEADERS },
+  );
+  const map = new Map<string, { name: string; changePct: number | null }>();
+  for (const group of list.groups ?? []) {
+    map.set(String(group.no), {
+      name: shortIndustryName(group.name) ?? group.name,
+      changePct: parseNumber(group.changeRate),
+    });
+  }
+  return map;
+}
+
+export async function fetchNaverIndustries(limit = 6): Promise<SectorGroup[]> {
+  const list = await fetchJson<IndustryList>(
+    "https://m.stock.naver.com/api/stocks/industry?page=1&pageSize=12",
+    { headers: NAVER_HEADERS },
+  );
+  const groups = (list.groups ?? []).filter((group) => group.name !== "기타").slice(0, limit);
+  const details = await Promise.all(
+    groups.map(async (group) => {
+      const detail = await settled(
+        fetchJson<IndustryDetail>(
+          `https://m.stock.naver.com/api/stocks/industry/${group.no}?page=1&pageSize=8`,
+          { headers: NAVER_HEADERS },
+        ),
+      );
+      const industry = shortIndustryName(group.name) ?? group.name;
+      const stocks = (detail?.stocks ?? [])
+        .map(toQuote)
+        .filter((q): q is Quote => Boolean(q))
+        .sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999))
+        .slice(0, 4)
+        .map((quote) => ({
+          ...quote,
+          industry,
+          sectorIds: [`industry-${group.no}`],
+        }));
+      return {
+        id: `industry-${group.no}`,
+        name: industry,
+        changePct: parseNumber(detail?.groupInfo?.changeRate ?? group.changeRate),
+        note: "네이버 업종 등락률",
+        stocks,
+      } satisfies SectorGroup;
+    }),
+  );
+  return details.filter((g) => g.stocks.length > 0);
+}
+
+export async function fetchNaverStockIndustryCodes(codes: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(codes)].slice(0, 40);
+  const entries = await Promise.all(
+    unique.map(async (code) => {
+      const data = await settled(
+        fetchJson<StockIntegration>(`https://m.stock.naver.com/api/stock/${code}/integration`, {
+          headers: NAVER_HEADERS,
+        }),
+      );
+      return data?.industryCode ? ([code, String(data.industryCode)] as const) : null;
+    }),
+  );
+  return new Map(entries.filter((entry): entry is readonly [string, string] => Boolean(entry)));
 }
 
 export async function fetchNaverMovers(): Promise<Quote[]> {

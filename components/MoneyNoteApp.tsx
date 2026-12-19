@@ -12,7 +12,8 @@ import {
   krSessionLabel,
   usSessionLabel,
 } from "@/lib/kst";
-import type { Briefing, MarketId, Prefs, Quote, ThemeId } from "@/lib/types";
+import { quoteMatchesSector, quoteSearchText } from "@/lib/tags";
+import type { Briefing, MarketId, Prefs, Quote, SectorGroup, ThemeId } from "@/lib/types";
 
 const MARKETS: Array<{ id: MarketId; label: string }> = [
   { id: "kr", label: "국장" },
@@ -47,10 +48,24 @@ function matchesQuery(query: string, ...parts: Array<string | undefined>) {
   return parts.some((part) => (part ?? "").toLowerCase().includes(q));
 }
 
+function quoteMatchesQuery(quote: Quote, query: string) {
+  return matchesQuery(query, ...quoteSearchText(quote));
+}
+
 function sessionFor(market: MarketId): string {
   if (market === "kr") return krSessionLabel();
   if (market === "us") return usSessionLabel();
   return cryptoSessionLabel();
+}
+
+function TagPills({ quote }: { quote: Quote }) {
+  if (!quote.industry && !quote.theme) return null;
+  return (
+    <div className="tag-row">
+      {quote.industry ? <span className="tag">{quote.industry}</span> : null}
+      {quote.theme ? <span className="tag theme">{quote.theme}</span> : null}
+    </div>
+  );
 }
 
 function QuoteChip({ quote }: { quote: Quote }) {
@@ -74,6 +89,7 @@ function QuoteChip({ quote }: { quote: Quote }) {
       <div className="label">{quote.name}</div>
       <div className={`price num ${quote.id === "kimchi" || quote.currency === "PCT" ? tone : ""}`}>{price}</div>
       <div className={`delta num ${quote.id === "fng" || quote.id === "kimchi" ? "flat" : tone}`}>{delta}</div>
+      {quote.industry || quote.theme ? <TagPills quote={quote} /> : null}
     </>
   );
   if (quote.href) {
@@ -96,6 +112,7 @@ function QuoteRow({ quote }: { quote: Quote }) {
           {quote.symbol}
           {quote.volumeLabel ? ` · ${quote.volumeLabel}` : ""}
         </div>
+        <TagPills quote={quote} />
       </div>
       <div className="right">
         <div className="num">{formatPrice(quote.price, quote.currency)}</div>
@@ -113,6 +130,40 @@ function QuoteRow({ quote }: { quote: Quote }) {
   return <div className="row">{content}</div>;
 }
 
+function LeadingSectorCard({
+  sector,
+  selected,
+  onSelect,
+}: {
+  sector: SectorGroup;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`lead-card ${selected ? "selected" : ""}`}
+      onClick={() => onSelect(sector.id)}
+      aria-pressed={selected}
+    >
+      <div className="lead-head">
+        <strong>{sector.name}</strong>
+        <span className={`num ${toneClass(sector.changePct)}`}>
+          {sector.changePct == null ? "—" : formatPct(sector.changePct)}
+        </span>
+      </div>
+      <div className="lead-stocks">
+        {sector.stocks.slice(0, 3).map((stock) => (
+          <div className="lead-stock" key={`${sector.id}-${stock.id}`}>
+            <span>{stock.name}</span>
+            <span className={`num ${toneClass(stock.changePct)}`}>{formatPct(stock.changePct)}</span>
+          </div>
+        ))}
+      </div>
+    </button>
+  );
+}
+
 export default function MoneyNoteApp({
   initialMarket,
   initialBriefing,
@@ -124,6 +175,7 @@ export default function MoneyNoteApp({
   const [theme, setTheme] = useState<ThemeId>(defaultThemeByKst());
   const [briefing, setBriefing] = useState<Briefing | null>(initialBriefing);
   const [query, setQuery] = useState("");
+  const [sectorFilter, setSectorFilter] = useState<string | null>(null);
   const [loading, setLoading] = useState(!initialBriefing);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -178,6 +230,7 @@ export default function MoneyNoteApp({
     setMarket(next);
     persist(next, theme);
     document.documentElement.dataset.market = next;
+    setSectorFilter(null);
     const cached = cacheRef.current[next];
     if (cached) setBriefing(cached);
     void load(next, false);
@@ -190,31 +243,54 @@ export default function MoneyNoteApp({
     persist(market, next);
   };
 
+  const onSelectSector = (id: string) => {
+    setSectorFilter((current) => (current === id ? null : id));
+  };
+
   const active = briefing?.market === market ? briefing : null;
+  const leadingSectors = active?.leadingSectors ?? [];
+  const selectedSector = leadingSectors.find((sector) => sector.id === sectorFilter) ?? null;
 
   const filtered = useMemo(() => {
     if (!active) return null;
     const q = query.trim();
+    const sector = selectedSector;
+    const keepQuote = (item: Quote, sectorName?: string) => {
+      if (q && !quoteMatchesQuery(item, q) && !matchesQuery(q, sectorName)) return false;
+      if (sector && !quoteMatchesSector(item, sector) && sectorName !== sector.name) return false;
+      return true;
+    };
     return {
       ...active,
-      summary: active.summary.filter((item) => matchesQuery(q, item.name, item.symbol)),
-      sectors: active.sectors
-        .map((sector) => ({
-          ...sector,
-          stocks: sector.stocks.filter((item) => matchesQuery(q, item.name, item.symbol, sector.name)),
-        }))
-        .filter((sector) => sector.stocks.length > 0),
-      movers: active.movers.filter((item) => matchesQuery(q, item.name, item.symbol)),
-      secondaryMovers: (active.secondaryMovers ?? []).filter((item) =>
-        matchesQuery(q, item.name, item.symbol),
+      summary: active.summary.filter((item) => !q || quoteMatchesQuery(item, q) || item.id === "kimchi" || item.id === "fng"),
+      leadingSectors: (active.leadingSectors ?? []).filter(
+        (item) => !q || matchesQuery(q, item.name) || item.stocks.some((stock) => quoteMatchesQuery(stock, q)),
       ),
+      sectors: [
+        ...(sector
+          ? [
+              {
+                ...sector,
+                stocks: sector.stocks.filter((stock) => keepQuote(stock, sector.name)),
+              },
+            ]
+          : []),
+        ...active.sectors
+          .filter((item) => item.id !== sector?.id)
+          .map((item) => ({
+            ...item,
+            stocks: item.stocks.filter((stock) => keepQuote(stock, item.name)),
+          })),
+      ].filter((item) => item.stocks.length > 0),
+      movers: active.movers.filter((item) => keepQuote(item)),
+      secondaryMovers: (active.secondaryMovers ?? []).filter((item) => keepQuote(item)),
       news: active.news.filter((item) => matchesQuery(q, item.title, item.source)),
       calendar: active.calendar.filter((item) => matchesQuery(q, item.title)),
     };
-  }, [active, query]);
+  }, [active, query, selectedSector]);
 
   const sectorTitle =
-    market === "kr" ? "주도섹터 · 주목 종목" : market === "us" ? "주도 테마 · 핵심 종목" : "업비트 거래대금 상위 · 급등 코인";
+    market === "kr" ? "업종 · 대표 종목" : market === "us" ? "섹터별 핵심 종목" : "내러티브 · 거래대금";
   const moverTitle =
     market === "kr" ? "상승 주목 종목" : market === "us" ? "핵심 종목 등락" : "바이낸스 거래대금 상위";
   const newsTitle =
@@ -278,7 +354,7 @@ export default function MoneyNoteApp({
           className="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="종목·코인·뉴스 검색"
+          placeholder="종목·코인·업종·테마 검색"
           aria-label="검색"
         />
       </header>
@@ -300,6 +376,35 @@ export default function MoneyNoteApp({
               <QuoteChip key={quote.id} quote={quote} />
             ))}
           </div>
+
+          <section className="lead-wrap">
+            <div className="lead-title-row">
+              <h2>주도섹터 한눈에 보기</h2>
+              <button
+                type="button"
+                className={`reset-pill ${sectorFilter ? "" : "active"}`}
+                onClick={() => setSectorFilter(null)}
+              >
+                전체
+              </button>
+            </div>
+            {selectedSector ? (
+              <p className="note">지금 {selectedSector.name} 관련 종목만 보고 있습니다. 카드를 다시 누르거나 전체를 누르면 해제됩니다.</p>
+            ) : (
+              <p className="note">섹터 카드를 누르면 아래 목록이 해당 업종·테마로 좁혀집니다.</p>
+            )}
+            {filtered.leadingSectors.length === 0 ? <p className="empty">표시할 주도섹터가 없습니다.</p> : null}
+            <div className="lead-grid">
+              {filtered.leadingSectors.map((sector) => (
+                <LeadingSectorCard
+                  key={sector.id}
+                  sector={sector}
+                  selected={sectorFilter === sector.id}
+                  onSelect={onSelectSector}
+                />
+              ))}
+            </div>
+          </section>
 
           <div className="layout">
             <div>

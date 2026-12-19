@@ -12,6 +12,10 @@ export type Quote = {
   href?: string;
   volumeLabel?: string;
   hint?: string;
+  industry?: string;
+  theme?: string;
+  tags?: string[];
+  sectorIds?: string[];
 };
 
 export type SectorGroup = {
@@ -64,6 +68,7 @@ export type Briefing = {
   stale: boolean;
   sessionLabel: string;
   summary: Quote[];
+  leadingSectors: SectorGroup[];
   sectors: SectorGroup[];
   movers: Quote[];
   secondaryMovers?: Quote[];

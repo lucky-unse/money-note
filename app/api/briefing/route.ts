@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
         error: message,
         market: marketParam,
         summary: [],
+        leadingSectors: [],
         sectors: [],
         movers: [],
         calendar: [],
