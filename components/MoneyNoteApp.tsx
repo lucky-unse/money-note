@@ -132,12 +132,22 @@ function LeadingSectorCard({
   );
 }
 
+type ReturnPeriod = 1 | 5 | 20;
+
+function periodReturn(quote: Quote, period: ReturnPeriod): number | null {
+  if (period === 5) return quote.change5dPct ?? null;
+  if (period === 20) return quote.change20dPct ?? null;
+  return quote.changePct;
+}
+
 function FeatureTable({
   rows,
   empty,
+  period = 1,
 }: {
   rows: Quote[];
   empty: string;
+  period?: ReturnPeriod;
 }) {
   if (!rows.length) return <p className="empty">{empty}</p>;
   return (
@@ -145,11 +155,12 @@ function FeatureTable({
       <div className="scan-row head">
         <span>순위</span>
         <span>종목</span>
-        <span>등락</span>
+        <span>{period === 1 ? "1일" : period === 5 ? "5일" : "20일"}</span>
         <span>대금</span>
       </div>
       {rows.map((quote, index) => {
-        const hot = Math.abs(quote.changePct ?? 0) >= 7;
+        const shown = periodReturn(quote, period);
+        const hot = Math.abs(shown ?? 0) >= (period === 1 ? 7 : period === 5 ? 10 : 15);
         const body = (
           <>
             <span className="num rank-n">{index + 1}</span>
@@ -158,7 +169,7 @@ function FeatureTable({
               <TagPills quote={quote} />
               <em>{quote.volumeLabel ? `거래대금 ${quote.volumeLabel}` : quote.symbol}</em>
             </span>
-            <span className={`num ${toneClass(quote.changePct)}`}>{signedPct(quote.changePct)}</span>
+            <span className={`num ${toneClass(shown)}`}>{signedPct(shown)}</span>
             <span className="num vol">{quote.volumeLabel ?? "—"}</span>
           </>
         );
@@ -194,6 +205,7 @@ export default function MoneyNoteApp({
   const [query, setQuery] = useState("");
   const [sectorFilter, setSectorFilter] = useState<string | null>(null);
   const [leadersOpen, setLeadersOpen] = useState(false);
+  const [returnPeriod, setReturnPeriod] = useState<ReturnPeriod>(1);
   const [loading, setLoading] = useState(!initialBriefing);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -308,9 +320,16 @@ export default function MoneyNoteApp({
         seen.add(item.id);
         return true;
       })
-      .sort((a, b) => Math.abs(b.changePct ?? 0) - Math.abs(a.changePct ?? 0))
+      .sort((a, b) => {
+        const left = periodReturn(a, returnPeriod);
+        const right = periodReturn(b, returnPeriod);
+        if (left == null && right == null) return 0;
+        if (left == null) return 1;
+        if (right == null) return -1;
+        return right - left;
+      })
       .slice(0, 10);
-  }, [filtered]);
+  }, [filtered, returnPeriod]);
 
   const volumeLeaders = filtered?.volumeLeaders ?? active?.volumeLeaders ?? [];
   const topTicker = volumeLeaders[0];
@@ -495,9 +514,23 @@ export default function MoneyNoteApp({
               <section className="note-block">
                 <div className="lead-title-row">
                   <h2>1초 종목압축 · 특징주</h2>
-                  <span className="note">노란 줄은 등락 7% 이상</span>
+                  <div className="period-toggle" role="tablist" aria-label="등락 기간">
+                    {([1, 5, 20] as ReturnPeriod[]).map((period) => (
+                      <button
+                        key={period}
+                        type="button"
+                        className={returnPeriod === period ? "on" : ""}
+                        onClick={() => setReturnPeriod(period)}
+                      >
+                        {period}일
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <FeatureTable rows={featureRows} empty="표시할 특징주가 없습니다." />
+                <p className="note">
+                  {returnPeriod === 1 ? "1일(전일 대비)" : returnPeriod === 5 ? "5일(약 1주)" : "20일(약 1개월)"} · 선택한 기간 수익률 순
+                </p>
+                <FeatureTable rows={featureRows} empty="표시할 특징주가 없습니다." period={returnPeriod} />
               </section>
 
               <section className="note-block">

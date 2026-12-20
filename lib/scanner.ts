@@ -11,7 +11,7 @@ import { parseNumber } from "./format";
 import { fetchJson, settled } from "./http";
 import { atr, ema, highest, isNearMonthlyExpiry, lowest, rsi, sma } from "./indicators";
 import { formatKstHm } from "./kst";
-import type { CautionKind, ScannerItem, ScannerResponse, SetupKind } from "./scanner-types";
+import type { CautionKind, ScannerItem, ScannerResponse, ScoreBreakdown, SetupKind } from "./scanner-types";
 import { CRYPTO_TAGS, KR_TAGS, cryptoTagsFor } from "./tags";
 import type { MarketId } from "./types";
 
@@ -164,6 +164,9 @@ function classify(candles: Candle[], market: MarketId, currency: ScannerItem["cu
   changePct: number | null;
   avgVolume: number;
   relVolume: number;
+  rsi14: number;
+  uptrend: boolean;
+  nearEma10: boolean;
 } | null {
   if (candles.length < 55) return null;
   const closes = candles.map((c) => c.close);
@@ -256,7 +259,56 @@ function classify(candles: Candle[], market: MarketId, currency: ScannerItem["cu
     changePct: prev.close ? ((last.close - prev.close) / prev.close) * 100 : null,
     avgVolume,
     relVolume,
+    rsi14,
+    uptrend,
+    nearEma10: Math.abs(last.close - ema10) <= atr14,
   };
+}
+
+function buildScoreDetail(
+  setup: NonNullable<ReturnType<typeof classify>>,
+  scoreLabel?: string,
+): { reasons: string[]; scoreBreakdown: ScoreBreakdown[] } {
+  const breakdown: ScoreBreakdown[] = [{ label: "기본 점수", points: 48, maxPoints: 48 }];
+  const reasons: string[] = [];
+  if (setup.uptrend) {
+    breakdown.push({ label: "20·50일선 정배열", points: 12, maxPoints: 12 });
+    reasons.push("20·50일선 정배열");
+  }
+  if (setup.nearEma10) reasons.push("10일선 부근");
+  const setupPoints: Record<SetupKind, number> = {
+    "추세 눌림목": 10,
+    "박스권 돌파": 9,
+    "돌파 직전": 7,
+    "20일선 지지": 6,
+    "과매도 반등": 5,
+  };
+  for (const name of setup.setups) {
+    breakdown.push({ label: name, points: setupPoints[name], maxPoints: setupPoints[name] });
+    reasons.push(name);
+  }
+  reasons.push(`RSI ${setup.rsi14.toFixed(0)}`);
+  if (setup.rsi14 >= 45 && setup.rsi14 <= 65) {
+    breakdown.push({ label: "RSI 안정 구간", points: 6, maxPoints: 6 });
+  }
+  if (setup.relVolume >= 1.1 && setup.relVolume < 2.4) {
+    breakdown.push({ label: "거래량 확인", points: 4, maxPoints: 4 });
+    reasons.push(`거래량 ${setup.relVolume.toFixed(1)}배`);
+  } else {
+    reasons.push(`거래량 ${setup.relVolume.toFixed(1)}배`);
+  }
+  if (setup.rewardRisk >= 2) {
+    breakdown.push({ label: "손익비 2R 이상", points: 5, maxPoints: 5 });
+  }
+  reasons.push(`손익비 ${setup.rewardRisk.toFixed(2)}R`);
+  if (setup.cautions.includes("과열 주의")) {
+    breakdown.push({ label: "과열 주의", points: -8, maxPoints: 0 });
+  }
+  if (setup.cautions.includes("변동성 확대")) {
+    breakdown.push({ label: "변동성 확대", points: -4, maxPoints: 0 });
+  }
+  if (scoreLabel) reasons.push(scoreLabel);
+  return { reasons, scoreBreakdown: breakdown };
 }
 
 function liquidityScore(
@@ -372,6 +424,8 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
         : market === "kr"
           ? KR_TAGS[row.item.symbol]?.industry ?? row.item.sector
           : CRYPTO_TAGS[row.item.symbol]?.theme ?? row.item.sector;
+    const scoreLabel = liquidityScore(setup.avgVolume, setup.lastClose, market, currency);
+    const detail = buildScoreDetail(setup, scoreLabel);
     scored.push({
       id: `${market}:${row.item.symbol}`,
       market,
@@ -386,7 +440,9 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
       rewardRisk: setup.rewardRisk,
       riskPct: setup.riskPct,
       sector: market === "us" ? row.item.sector : sector,
-      scoreLabel: liquidityScore(setup.avgVolume, setup.lastClose, market, currency),
+      scoreLabel,
+      reasons: detail.reasons,
+      scoreBreakdown: detail.scoreBreakdown,
       currency,
       lastClose: setup.lastClose,
       changePct: setup.changePct,
@@ -401,7 +457,11 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
   if (market === "kr") {
     await mapPool(top, 6, async (item) => {
       const label = await krFinancialScore(item.symbol);
-      if (label) item.scoreLabel = label;
+      if (label) {
+        item.scoreLabel = label;
+        item.reasons = item.reasons.map((reason) => (reason.startsWith("유동성 ") ? label : reason));
+        if (!item.reasons.includes(label)) item.reasons.push(label);
+      }
       return item;
     });
   }

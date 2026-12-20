@@ -8,6 +8,8 @@ export type Quote = {
   price: number | null;
   change: number | null;
   changePct: number | null;
+  change5dPct?: number | null;
+  change20dPct?: number | null;
   currency?: "KRW" | "USD" | "USDT" | "PCT" | "INDEX" | "POINT";
   href?: string;
   volumeLabel?: string;

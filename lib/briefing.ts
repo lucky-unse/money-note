@@ -27,6 +27,7 @@ import {
   fetchNaverValueLeaders,
   fetchNaverWatchQuotes,
 } from "./naver";
+import { enrichPeriodReturns } from "./returns";
 import { fetchGoogleNews } from "./rss";
 import {
   CRYPTO_SECTORS,
@@ -602,10 +603,18 @@ export async function getBriefing(market: MarketId, fresh = false): Promise<Brie
     { fresh, minFreshMs: 20_000 },
   );
 
-  return {
+  const data = {
     ...result.data,
     stale: result.stale,
     ...stamp(result.storedAt),
     calendar: upcomingEvents(market, Date.now()),
   };
+  await enrichPeriodReturns(market, [
+    data.volumeLeaders ?? [],
+    data.movers ?? [],
+    data.secondaryMovers ?? [],
+    ...(data.leadingSectors ?? []).map((sector) => sector.stocks),
+    ...(data.sectors ?? []).map((sector) => sector.stocks),
+  ]);
+  return data;
 }

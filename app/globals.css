@@ -706,6 +706,33 @@ a { color: inherit; }
 }
 .mini-row b { color: var(--ink-soft); font-size: 0.72rem; }
 
+.period-toggle { display: flex; gap: 4px; }
+.period-toggle button {
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.period-toggle button.on { background: #1c1915; color: #fffdf8; border-color: #1c1915; }
+
+.scanner-guide {
+  margin-top: 10px;
+  border: 1px solid #eadfce;
+  background: #fffdf8;
+  border-radius: 16px;
+  padding: 12px;
+}
+.scanner-guide p { margin: 6px 0 8px; color: #5c564c; font-size: 0.82rem; line-height: 1.45; }
+.scanner-guide-body ul { margin: 8px 0 0; padding-left: 18px; color: #3f3a33; font-size: 0.78rem; line-height: 1.45; }
+.setup-reasons { margin-top: 10px; }
+.setup-reasons strong { font-size: 0.78rem; }
+.setup-reasons p { margin: 4px 0 0; color: #5c564c; font-size: 0.78rem; line-height: 1.4; }
+.setup-reasons details { margin-top: 6px; font-size: 0.75rem; color: #5c564c; }
+.setup-reasons ul { margin: 4px 0 0; padding-left: 16px; }
+
 .scanner { margin-top: 8px; }
 .scanner-hint { margin: 8px 0 0; color: var(--ink-soft); font-size: 0.78rem; }
 .scanner-head {

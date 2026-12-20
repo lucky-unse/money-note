@@ -91,6 +91,24 @@ function SetupCard({
       <div className="setup-rr num">
         {item.rewardRisk.toFixed(2)}R · 리스크 {item.riskPct.toFixed(1)}%
       </div>
+      <div className="setup-reasons">
+        <strong>선정 근거</strong>
+        <p>{(item.reasons ?? []).join(" · ")}</p>
+        {item.scoreBreakdown?.length ? (
+          <details>
+            <summary>점수 상세</summary>
+            <ul>
+              {item.scoreBreakdown.map((row) => (
+                <li key={row.label}>
+                  {row.label} {row.points > 0 ? "+" : ""}
+                  {row.points}
+                  {row.maxPoints ? ` / ${row.maxPoints}` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </div>
       <div className="setup-bottom">
         <div className="setup-meta">
           {item.scoreLabel ? <span className="fund-pill">{item.scoreLabel}</span> : null}
@@ -116,6 +134,7 @@ export default function SetupScanner() {
   const [adoptedOnly, setAdoptedOnly] = useState(false);
   const [setupFilter, setSetupFilter] = useState<SetupKind | "전체셋업">("전체셋업");
   const [adopted, setAdopted] = useState<string[]>([]);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const load = useCallback(async (nextMarket: MarketId, fresh = false) => {
     setLoading(true);
@@ -182,6 +201,29 @@ export default function SetupScanner() {
         ))}
       </div>
       <p className="scanner-hint">{marketMeta?.hint}</p>
+      <section className="scanner-guide">
+        <strong>셋업 스캐너가 뭐하는 기능인가요?</strong>
+        <p>
+          매일 장 마감 기준으로, 코인은 바이낸스 일봉 마감 기준으로 상승 흐름과 거래량이 괜찮은 종목을 골라
+          진입가·목표가·손절가와 손익비(R)를 계산해 줍니다. 마음에 드는 카드는 채택으로 따로 모아둘 수 있습니다.
+        </p>
+        <button type="button" className="reset-pill" onClick={() => setGuideOpen((open) => !open)}>
+          {guideOpen ? "선정 조건 · 점수 기준 닫기" : "선정 조건 · 점수 기준 보기"}
+        </button>
+        {guideOpen ? (
+          <div className="scanner-guide-body">
+            <p>기본 점수 48점에서 시작해 아래 조건을 더하고 빼며, 최종 점수는 1~99로 맞춥니다.</p>
+            <ul>
+              <li>종가가 50일선 위이고 20일선이 50일선과 비슷하거나 위에 있으면 추세 정배열 +12</li>
+              <li>셋업 가점: 추세 눌림목 +10, 박스권 돌파 +9, 돌파 직전 +7, 20일선 지지 +6, 과매도 반등 +5</li>
+              <li>RSI가 45~65이면 +6, 상대거래량이 1.1배 이상 2.4배 미만이면 +4, 손익비 2R 이상이면 +5</li>
+              <li>주의 감점: 과열 주의 −8, 변동성 확대 −4</li>
+              <li>주의 태그: 미국 월간 옵션 만기 전후 거래량 급증은 만기 거래량, 20일 평균 대비 2배 이상은 거래량 급증, ATR이 가격의 3.5% 이상이면 변동성 확대, RSI 72 이상이면 과열 주의</li>
+              <li>국장은 네이버 PER·PBR·EPS·배당으로 재무 점수를, 미장·코인은 거래대금으로 유동성 점수를 따로 보여 줍니다. 이 표시는 종합 점수에 더하지 않습니다.</li>
+            </ul>
+          </div>
+        ) : null}
+      </section>
 
       <div className="scanner-head">
         <strong>종목</strong>
