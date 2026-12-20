@@ -733,6 +733,9 @@ a { color: inherit; }
 .setup-reasons details { margin-top: 6px; font-size: 0.75rem; color: #5c564c; }
 .setup-reasons ul { margin: 4px 0 0; padding-left: 16px; }
 
+.scanner-switcher { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.scanner-switcher button { padding: 9px 4px; font-size: 0.82rem; }
+
 .scanner { margin-top: 8px; }
 .scanner-hint { margin: 8px 0 0; color: var(--ink-soft); font-size: 0.78rem; }
 .scanner-head {

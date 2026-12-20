@@ -1,22 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getScanner } from "@/lib/scanner";
-import type { MarketId } from "@/lib/types";
+import type { ScannerMarket } from "@/lib/scanner-types";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 10;
 
-const MARKETS = new Set<MarketId>(["kr", "us", "crypto"]);
+const MARKETS = new Set<ScannerMarket>(["kr", "kospi", "kosdaq", "us", "crypto"]);
 
 export async function GET(request: NextRequest) {
   const marketParam = request.nextUrl.searchParams.get("market") ?? "us";
   const fresh = request.nextUrl.searchParams.get("fresh") === "1";
-  if (!MARKETS.has(marketParam as MarketId)) {
-    return NextResponse.json({ error: "market must be kr, us, or crypto" }, { status: 400 });
+  if (!MARKETS.has(marketParam as ScannerMarket)) {
+    return NextResponse.json({ error: "market must be us, kospi, kosdaq, kr, or crypto" }, { status: 400 });
   }
 
   try {
-    const data = await getScanner(marketParam as MarketId, fresh);
+    const data = await getScanner(marketParam as ScannerMarket, fresh);
     return NextResponse.json(data, {
       headers: { "Cache-Control": "no-store" },
     });

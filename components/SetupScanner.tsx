@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ScannerItem, ScannerResponse, SetupKind } from "@/lib/scanner-types";
-import type { MarketId } from "@/lib/types";
+import type { ScannerItem, ScannerMarket, ScannerResponse, SetupKind } from "@/lib/scanner-types";
 
-const MARKETS: Array<{ id: MarketId; label: string; hint: string }> = [
-  { id: "us", label: "미장", hint: "S&P 500 · 나스닥100 · 러셀2000" },
-  { id: "kr", label: "국장", hint: "KOSPI · KOSDAQ" },
-  { id: "crypto", label: "코인", hint: "바이낸스 USDT 기준" },
+const MARKETS: Array<{ id: ScannerMarket; label: string; hint: string }> = [
+  { id: "us", label: "미장", hint: "S&P500 · 나스닥100 · 러셀2000 (USD)" },
+  { id: "kospi", label: "코스피", hint: "코스피 주요 유동성 종목 (KRW · 네이버 재무 반영)" },
+  { id: "kosdaq", label: "코스닥", hint: "코스닥 주요 유동성 종목 (KRW · 네이버 재무 반영)" },
+  { id: "crypto", label: "코인", hint: "바이낸스 USDT 주요 코인 (USDT)" },
 ];
 
 const SETUP_FILTERS: Array<SetupKind | "전체셋업"> = [
@@ -127,7 +127,7 @@ function SetupCard({
 }
 
 export default function SetupScanner() {
-  const [market, setMarket] = useState<MarketId>("us");
+  const [market, setMarket] = useState<ScannerMarket>("us");
   const [data, setData] = useState<ScannerResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -136,7 +136,7 @@ export default function SetupScanner() {
   const [adopted, setAdopted] = useState<string[]>([]);
   const [guideOpen, setGuideOpen] = useState(false);
 
-  const load = useCallback(async (nextMarket: MarketId, fresh = false) => {
+  const load = useCallback(async (nextMarket: ScannerMarket, fresh = false) => {
     setLoading(true);
     setError(null);
     try {

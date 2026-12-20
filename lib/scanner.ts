@@ -13,7 +13,7 @@ import { atr, ema, highest, isNearMonthlyExpiry, lowest, rsi, sma } from "./indi
 import { formatKstHm } from "./kst";
 import type { CautionKind, ScannerItem, ScannerResponse, ScoreBreakdown, SetupKind } from "./scanner-types";
 import { CRYPTO_TAGS, KR_TAGS, cryptoTagsFor } from "./tags";
-import type { MarketId } from "./types";
+import type { ScannerMarket } from "./scanner-types";
 
 const SCANNER_TTL_MS = 15 * 60 * 1000;
 
@@ -68,36 +68,83 @@ const US_UNIVERSE: UniverseItem[] = [
   { symbol: "HOOD", name: "Robinhood", sector: "Small-cap/Fintech" },
 ];
 
-const KR_UNIVERSE: UniverseItem[] = [
-  { symbol: "005930", name: "삼성전자", sector: KR_TAGS["005930"]?.industry ?? "반도체", krCode: "005930", yahoo: "005930.KS" },
-  { symbol: "000660", name: "SK하이닉스", sector: KR_TAGS["000660"]?.industry ?? "반도체", krCode: "000660", yahoo: "000660.KS" },
-  { symbol: "005380", name: "현대차", sector: KR_TAGS["005380"]?.industry ?? "자동차", krCode: "005380", yahoo: "005380.KS" },
-  { symbol: "000270", name: "기아", sector: KR_TAGS["000270"]?.industry ?? "자동차", krCode: "000270", yahoo: "000270.KS" },
-  { symbol: "012450", name: "한화에어로스페이스", sector: KR_TAGS["012450"]?.industry ?? "방산", krCode: "012450", yahoo: "012450.KS" },
-  { symbol: "009540", name: "HD한국조선해양", sector: KR_TAGS["009540"]?.industry ?? "조선", krCode: "009540", yahoo: "009540.KS" },
-  { symbol: "329180", name: "HD현대중공업", sector: KR_TAGS["329180"]?.industry ?? "조선", krCode: "329180", yahoo: "329180.KS" },
-  { symbol: "042660", name: "한화오션", sector: KR_TAGS["042660"]?.industry ?? "조선", krCode: "042660", yahoo: "042660.KS" },
-  { symbol: "035420", name: "NAVER", sector: KR_TAGS["035420"]?.industry ?? "인터넷", krCode: "035420", yahoo: "035420.KS" },
-  { symbol: "035720", name: "카카오", sector: KR_TAGS["035720"]?.industry ?? "인터넷", krCode: "035720", yahoo: "035720.KS" },
-  { symbol: "068270", name: "셀트리온", sector: KR_TAGS["068270"]?.industry ?? "바이오", krCode: "068270", yahoo: "068270.KS" },
-  { symbol: "207940", name: "삼성바이오로직스", sector: KR_TAGS["207940"]?.industry ?? "바이오", krCode: "207940", yahoo: "207940.KS" },
-  { symbol: "373220", name: "LG에너지솔루션", sector: KR_TAGS["373220"]?.industry ?? "2차전지", krCode: "373220", yahoo: "373220.KS" },
-  { symbol: "006400", name: "삼성SDI", sector: KR_TAGS["006400"]?.industry ?? "2차전지", krCode: "006400", yahoo: "006400.KS" },
-  { symbol: "051910", name: "LG화학", sector: KR_TAGS["051910"]?.industry ?? "화학", krCode: "051910", yahoo: "051910.KS" },
-  { symbol: "105560", name: "KB금융", sector: KR_TAGS["105560"]?.industry ?? "은행", krCode: "105560", yahoo: "105560.KS" },
-  { symbol: "055550", name: "신한지주", sector: KR_TAGS["055550"]?.industry ?? "은행", krCode: "055550", yahoo: "055550.KS" },
-  { symbol: "005490", name: "POSCO홀딩스", sector: KR_TAGS["005490"]?.industry ?? "철강", krCode: "005490", yahoo: "005490.KS" },
-  { symbol: "034020", name: "두산에너빌리티", sector: KR_TAGS["034020"]?.industry ?? "전력기기", krCode: "034020", yahoo: "034020.KS" },
-  { symbol: "012330", name: "현대모비스", sector: KR_TAGS["012330"]?.industry ?? "자동차부품", krCode: "012330", yahoo: "012330.KS" },
-  { symbol: "028260", name: "삼성물산", sector: KR_TAGS["028260"]?.industry ?? "지주", krCode: "028260", yahoo: "028260.KS" },
-  { symbol: "066570", name: "LG전자", sector: KR_TAGS["066570"]?.industry ?? "전자제품", krCode: "066570", yahoo: "066570.KS" },
-  { symbol: "003670", name: "포스코퓨처엠", sector: KR_TAGS["003670"]?.industry ?? "2차전지", krCode: "003670", yahoo: "003670.KS" },
-  { symbol: "096770", name: "SK이노베이션", sector: KR_TAGS["096770"]?.industry ?? "에너지", krCode: "096770", yahoo: "096770.KS" },
-  { symbol: "196170", name: "알테오젠", sector: KR_TAGS["196170"]?.industry ?? "바이오", krCode: "196170", yahoo: "196170.KQ" },
-  { symbol: "086520", name: "에코프로", sector: KR_TAGS["086520"]?.industry ?? "2차전지", krCode: "086520", yahoo: "086520.KQ" },
-  { symbol: "247540", name: "에코프로비엠", sector: KR_TAGS["247540"]?.industry ?? "2차전지", krCode: "247540", yahoo: "247540.KQ" },
-  { symbol: "028300", name: "HLB", sector: "바이오", krCode: "028300", yahoo: "028300.KQ" },
+function krItem(symbol: string, name: string, sector: string, board: "KS" | "KQ"): UniverseItem {
+  return {
+    symbol,
+    name,
+    sector: KR_TAGS[symbol]?.industry ?? sector,
+    krCode: symbol,
+    yahoo: `${symbol}.${board}`,
+  };
+}
+
+const KOSPI_UNIVERSE: UniverseItem[] = [
+  krItem("005930", "삼성전자", "반도체", "KS"),
+  krItem("000660", "SK하이닉스", "반도체", "KS"),
+  krItem("009150", "삼성전기", "전자부품", "KS"),
+  krItem("009540", "HD한국조선해양", "조선", "KS"),
+  krItem("329180", "HD현대중공업", "조선", "KS"),
+  krItem("042660", "한화오션", "조선", "KS"),
+  krItem("010140", "삼성중공업", "조선", "KS"),
+  krItem("012450", "한화에어로스페이스", "방산", "KS"),
+  krItem("047810", "한국항공우주", "방산", "KS"),
+  krItem("079550", "LIG디펜스앤에어로스페이스", "방산", "KS"),
+  krItem("064350", "현대로템", "방산", "KS"),
+  krItem("034020", "두산에너빌리티", "전력기기", "KS"),
+  krItem("267260", "HD현대일렉트릭", "전력기기", "KS"),
+  krItem("010120", "LS ELECTRIC", "전력기기", "KS"),
+  krItem("068270", "셀트리온", "바이오", "KS"),
+  krItem("207940", "삼성바이오로직스", "바이오", "KS"),
+  krItem("005380", "현대차", "자동차", "KS"),
+  krItem("000270", "기아", "자동차", "KS"),
+  krItem("012330", "현대모비스", "자동차부품", "KS"),
+  krItem("105560", "KB금융", "은행", "KS"),
+  krItem("055550", "신한지주", "은행", "KS"),
+  krItem("086790", "하나금융지주", "은행", "KS"),
+  krItem("035420", "NAVER", "인터넷", "KS"),
+  krItem("035720", "카카오", "인터넷", "KS"),
+  krItem("373220", "LG에너지솔루션", "2차전지", "KS"),
+  krItem("006400", "삼성SDI", "2차전지", "KS"),
+  krItem("003670", "포스코퓨처엠", "2차전지", "KS"),
+  krItem("051910", "LG화학", "화학", "KS"),
 ];
+
+const KOSDAQ_UNIVERSE: UniverseItem[] = [
+  krItem("196170", "알테오젠", "바이오", "KQ"),
+  krItem("028300", "HLB", "바이오", "KQ"),
+  krItem("145020", "휴젤", "바이오", "KQ"),
+  krItem("214150", "클래시스", "바이오", "KQ"),
+  krItem("214450", "파마리서치", "바이오", "KQ"),
+  krItem("298380", "에이비엘바이오", "바이오", "KQ"),
+  krItem("141080", "리가켐바이오", "바이오", "KQ"),
+  krItem("068760", "셀트리온제약", "제약", "KQ"),
+  krItem("058470", "리노공업", "반도체", "KQ"),
+  krItem("039030", "이오테크닉스", "반도체", "KQ"),
+  krItem("240810", "원익IPS", "반도체", "KQ"),
+  krItem("036930", "주성엔지니어링", "반도체", "KQ"),
+  krItem("403870", "HPSP", "반도체", "KQ"),
+  krItem("357780", "솔브레인", "반도체", "KQ"),
+  krItem("086520", "에코프로", "2차전지", "KQ"),
+  krItem("247540", "에코프로비엠", "2차전지", "KQ"),
+  krItem("078600", "대주전자재료", "2차전지", "KQ"),
+  krItem("277810", "레인보우로보틱스", "로봇", "KQ"),
+  krItem("108490", "로보티즈", "로봇", "KQ"),
+  krItem("090710", "휴림로봇", "로봇", "KQ"),
+  krItem("053800", "안랩", "보안", "KQ"),
+  krItem("035900", "JYP Ent.", "엔터", "KQ"),
+  krItem("041510", "에스엠", "엔터", "KQ"),
+  krItem("122870", "와이지엔터테인먼트", "엔터", "KQ"),
+  krItem("263750", "펄어비스", "게임", "KQ"),
+  krItem("293490", "카카오게임즈", "게임", "KQ"),
+  krItem("095340", "ISC", "반도체", "KQ"),
+  krItem("039200", "오스코텍", "바이오", "KQ"),
+];
+
+const KR_UNIVERSE: UniverseItem[] = [...KOSPI_UNIVERSE, ...KOSDAQ_UNIVERSE];
+
+function isKrScannerMarket(market: ScannerMarket): boolean {
+  return market === "kr" || market === "kospi" || market === "kosdaq";
+}
 
 const CRYPTO_NAMES: Record<string, string> = {
   BTC: "Bitcoin",
@@ -140,8 +187,8 @@ const CRYPTO_UNIVERSE: UniverseItem[] = Object.keys(CRYPTO_NAMES).map((symbol) =
   binance: `${symbol}USDT`,
 }));
 
-function roundPrice(value: number, market: MarketId, currency: ScannerItem["currency"]): number {
-  if (market === "kr" || currency === "KRW") return Math.round(value);
+function roundPrice(value: number, market: ScannerMarket, currency: ScannerItem["currency"]): number {
+  if (isKrScannerMarket(market) || currency === "KRW") return Math.round(value);
   if (currency === "USDT") {
     if (value >= 1000) return Math.round(value * 100) / 100;
     if (value >= 1) return Math.round(value * 10000) / 10000;
@@ -151,7 +198,7 @@ function roundPrice(value: number, market: MarketId, currency: ScannerItem["curr
   return Math.round(value * 100) / 100;
 }
 
-function classify(candles: Candle[], market: MarketId, currency: ScannerItem["currency"]): {
+function classify(candles: Candle[], market: ScannerMarket, currency: ScannerItem["currency"]): {
   setups: SetupKind[];
   cautions: CautionKind[];
   score: number;
@@ -314,7 +361,7 @@ function buildScoreDetail(
 function liquidityScore(
   avgVolume: number,
   lastClose: number,
-  market: MarketId,
+  market: ScannerMarket,
   currency: ScannerItem["currency"],
 ): string {
   const notional = avgVolume * lastClose;
@@ -374,11 +421,11 @@ async function krFinancialScore(code: string): Promise<string | null> {
 
 async function loadCandles(
   item: UniverseItem,
-  market: MarketId,
+  market: ScannerMarket,
 ): Promise<{ candles: Candle[]; currency: ScannerItem["currency"] } | null> {
   try {
     if (market === "us") return { candles: await fetchYahooCandles(item.symbol), currency: "USD" };
-    if (market === "kr") {
+    if (isKrScannerMarket(market)) {
       try {
         return { candles: await fetchNaverCandles(item.krCode ?? item.symbol), currency: "KRW" };
       } catch {
@@ -402,8 +449,17 @@ async function loadCandles(
   }
 }
 
-async function scanMarket(market: MarketId): Promise<ScannerResponse> {
-  const universe = market === "us" ? US_UNIVERSE : market === "kr" ? KR_UNIVERSE : CRYPTO_UNIVERSE;
+async function scanMarket(market: ScannerMarket): Promise<ScannerResponse> {
+  const universe =
+    market === "us"
+      ? US_UNIVERSE
+      : market === "kospi"
+        ? KOSPI_UNIVERSE
+        : market === "kosdaq"
+          ? KOSDAQ_UNIVERSE
+          : market === "kr"
+            ? KR_UNIVERSE
+            : CRYPTO_UNIVERSE;
   const loaded = await mapPool(universe, 10, async (item) => {
     const loadedCandles = await loadCandles(item, market);
     return { item, loadedCandles };
@@ -421,7 +477,7 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
     const sector =
       market === "us"
         ? row.item.sector
-        : market === "kr"
+        : isKrScannerMarket(market)
           ? KR_TAGS[row.item.symbol]?.industry ?? row.item.sector
           : CRYPTO_TAGS[row.item.symbol]?.theme ?? row.item.sector;
     const scoreLabel = liquidityScore(setup.avgVolume, setup.lastClose, market, currency);
@@ -454,7 +510,7 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
   scored.sort((a, b) => b.score - a.score || (b.changePct ?? 0) - (a.changePct ?? 0));
   const top = scored.slice(0, 12);
 
-  if (market === "kr") {
+  if (isKrScannerMarket(market)) {
     await mapPool(top, 6, async (item) => {
       const label = await krFinancialScore(item.symbol);
       if (label) {
@@ -478,14 +534,14 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
       "셋업은 최근 일봉 60~120개의 SMA·EMA·ATR·RSI·거래량으로 계산합니다.",
       market === "us"
         ? "미장 재무 원천이 제한되어 확인 가능한 유동성 점수만 표시합니다."
-        : market === "kr"
-          ? "국장 재무 점수는 네이버 금융 PER·PBR·EPS·배당 지표로 계산합니다."
+        : isKrScannerMarket(market)
+          ? "코스피·코스닥 재무 점수는 네이버 금융 PER·PBR·EPS·배당 지표로 계산합니다."
           : "코인 셋업은 바이낸스 USDT 일봉을 우선 사용하며, 가격 통화는 실제 캔들 통화와 일치합니다.",
     ],
   };
 }
 
-export async function getScanner(market: MarketId, fresh = false): Promise<ScannerResponse> {
+export async function getScanner(market: ScannerMarket, fresh = false): Promise<ScannerResponse> {
   const result = await cached(`scanner:${market}`, SCANNER_TTL_MS, () => scanMarket(market), {
     fresh,
     minFreshMs: 20_000,
