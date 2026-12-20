@@ -28,6 +28,13 @@ export async function GET(request: NextRequest) {
         error: message,
         market: marketParam,
         summary: [],
+        volumeLeaders: [],
+        flow: {
+          filter: { label: "시장 필터", value: "—", detail: "" },
+          volume: { label: "돈의 양", value: "—", detail: "" },
+          direction: { label: "돈의 방향", value: "—", detail: "" },
+          sentiment: { label: "돈의 심리", value: "—", detail: "" },
+        },
         leadingSectors: [],
         sectors: [],
         movers: [],

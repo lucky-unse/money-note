@@ -61,6 +61,19 @@ export type KimchiPremium = {
   fairKrw: number;
 };
 
+export type FlowBox = {
+  label: string;
+  value: string;
+  detail: string;
+};
+
+export type MarketFlow = {
+  filter: FlowBox;
+  volume: FlowBox;
+  direction: FlowBox;
+  sentiment: FlowBox;
+};
+
 export type Briefing = {
   market: MarketId;
   updatedAt: string;
@@ -68,6 +81,8 @@ export type Briefing = {
   stale: boolean;
   sessionLabel: string;
   summary: Quote[];
+  volumeLeaders: Quote[];
+  flow: MarketFlow;
   leadingSectors: SectorGroup[];
   sectors: SectorGroup[];
   movers: Quote[];

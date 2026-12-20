@@ -206,7 +206,7 @@ export async function fetchNaverIndustries(limit = 6): Promise<SectorGroup[]> {
 }
 
 export async function fetchNaverStockIndustryCodes(codes: string[]): Promise<Map<string, string>> {
-  const unique = [...new Set(codes)].slice(0, 40);
+  const unique = [...new Set(codes)].slice(0, 60);
   const entries = await Promise.all(
     unique.map(async (code) => {
       const data = await settled(
@@ -218,6 +218,38 @@ export async function fetchNaverStockIndustryCodes(codes: string[]): Promise<Map
     }),
   );
   return new Map(entries.filter((entry): entry is readonly [string, string] => Boolean(entry)));
+}
+
+export async function fetchNaverValueLeaders(limit = 10): Promise<Quote[]> {
+  const [kospi, kosdaq] = await Promise.all([
+    settled(
+      fetchJson<StockList>("https://m.stock.naver.com/api/stocks/priceTop/KOSPI?page=1&pageSize=12", {
+        headers: NAVER_HEADERS,
+      }),
+    ),
+    settled(
+      fetchJson<StockList>("https://m.stock.naver.com/api/stocks/priceTop/KOSDAQ?page=1&pageSize=12", {
+        headers: NAVER_HEADERS,
+      }),
+    ),
+  ]);
+  const merged = [...(kospi?.stocks ?? []), ...(kosdaq?.stocks ?? [])]
+    .map((stock) => {
+      const quote = toQuote(stock);
+      if (!quote) return null;
+      return { quote, value: parseNumber(stock.accumulatedTradingValue) ?? 0 };
+    })
+    .filter((item): item is { quote: Quote; value: number } => Boolean(item))
+    .sort((a, b) => b.value - a.value);
+  const seen = new Set<string>();
+  const unique: Quote[] = [];
+  for (const item of merged) {
+    if (seen.has(item.quote.id)) continue;
+    seen.add(item.quote.id);
+    unique.push({ ...item.quote, hint: String(item.value) });
+    if (unique.length >= limit) break;
+  }
+  return unique;
 }
 
 export async function fetchNaverMovers(): Promise<Quote[]> {

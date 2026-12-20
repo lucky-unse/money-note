@@ -523,8 +523,8 @@ export function applyTags(quote: Quote, tags: AssetTags | undefined, sectorIds?:
   const nextTags = [...new Set([...(quote.tags ?? []), ...(tags?.tags ?? []), tags?.industry, tags?.theme].filter(Boolean))] as string[];
   return {
     ...quote,
-    industry: quote.industry || tags?.industry,
-    theme: quote.theme || tags?.theme,
+    industry: quote.industry && quote.industry !== "상장 종목" ? quote.industry : tags?.industry,
+    theme: quote.theme && quote.theme !== "상장 종목" ? quote.theme : tags?.theme,
     tags: nextTags.length ? nextTags : quote.tags,
     sectorIds: [...new Set([...(quote.sectorIds ?? []), ...(sectorIds ?? [])])],
   };
@@ -532,8 +532,9 @@ export function applyTags(quote: Quote, tags: AssetTags | undefined, sectorIds?:
 
 export function krTagsFor(code: string, industry?: string, theme?: string): AssetTags {
   const curated = KR_TAGS[code];
-  const resolvedIndustry = industry || curated?.industry || "국내주식";
-  const resolvedTheme = theme || curated?.theme || resolvedIndustry;
+  const resolvedIndustry = industry || curated?.industry || (theme && theme !== "상장 종목" ? theme : undefined) || "코스피·코스닥";
+  const resolvedTheme =
+    (theme && theme !== "상장 종목" ? theme : undefined) || curated?.theme || resolvedIndustry;
   return {
     industry: resolvedIndustry,
     theme: resolvedTheme,

@@ -38,7 +38,7 @@ const bootScript = `
     var night = hour >= 22 || hour < 7;
     var fresh = pref && pref.savedAt && now - pref.savedAt < 6 * 3600 * 1000;
     var market = fresh && pref.market ? pref.market : night ? "us" : "kr";
-    var theme = fresh && pref.theme ? pref.theme : night ? "dark" : "light";
+    var theme = fresh && pref.theme ? pref.theme : "light";
     document.documentElement.dataset.market = market;
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;

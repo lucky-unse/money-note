@@ -1,4 +1,4 @@
-import { parseNumber } from "./format";
+import { formatUsdVolume, parseNumber } from "./format";
 import { fetchJson, settled } from "./http";
 import type { Quote } from "./types";
 
@@ -8,6 +8,7 @@ type SparkMeta = {
   shortName?: string;
   regularMarketPrice?: number;
   regularMarketChangePercent?: number;
+  regularMarketVolume?: number;
   chartPreviousClose?: number;
   previousClose?: number;
   regularMarketTime?: number;
@@ -53,6 +54,11 @@ function quoteFromMeta(meta: SparkMeta, fallbackName?: string, href?: string): Q
     changePct,
     currency: meta.currency === "KRW" ? "KRW" : meta.currency === "USD" ? "USD" : "INDEX",
     href,
+    volumeLabel:
+      meta.regularMarketVolume != null && price != null
+        ? formatUsdVolume(meta.regularMarketVolume * price)
+        : undefined,
+    hint: meta.regularMarketVolume != null && price != null ? String(meta.regularMarketVolume * price) : undefined,
   };
 }
 
@@ -141,4 +147,23 @@ export async function fetchYahooQuotes(
 export async function fetchUsdKrw(): Promise<number | null> {
   const quotes = await fetchYahooQuotes(["KRW=X"]);
   return quotes[0]?.price ?? null;
+}
+
+export async function fetchYahooSmaGap(symbol: string): Promise<{ last: number; sma20: number; gapPct: number } | null> {
+  for (const host of YAHOO_HOSTS) {
+    const data = await settled(
+      fetchJson<{
+        chart?: { result?: Array<{ indicators?: { quote?: Array<{ close?: Array<number | null> }> } }> };
+      }>(`${host}/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=3mo`),
+    );
+    const closes = (data?.chart?.result?.[0]?.indicators?.quote?.[0]?.close ?? []).filter(
+      (value): value is number => typeof value === "number" && Number.isFinite(value),
+    );
+    if (closes.length >= 20) {
+      const last = closes[closes.length - 1];
+      const sma20 = closes.slice(-20).reduce((sum, value) => sum + value, 0) / 20;
+      return { last, sma20, gapPct: ((last - sma20) / sma20) * 100 };
+    }
+  }
+  return null;
 }
