@@ -140,17 +140,18 @@ const CRYPTO_UNIVERSE: UniverseItem[] = Object.keys(CRYPTO_NAMES).map((symbol) =
   binance: `${symbol}USDT`,
 }));
 
-function roundPrice(value: number, market: MarketId): number {
-  if (market === "kr") return Math.round(value);
-  if (market === "crypto") {
-    if (value >= 1000) return Math.round(value);
-    if (value >= 1) return Math.round(value * 100) / 100;
-    return Math.round(value * 10000) / 10000;
+function roundPrice(value: number, market: MarketId, currency: ScannerItem["currency"]): number {
+  if (market === "kr" || currency === "KRW") return Math.round(value);
+  if (currency === "USDT") {
+    if (value >= 1000) return Math.round(value * 100) / 100;
+    if (value >= 1) return Math.round(value * 10000) / 10000;
+    if (value >= 0.01) return Math.round(value * 1e6) / 1e6;
+    return Math.round(value * 1e8) / 1e8;
   }
   return Math.round(value * 100) / 100;
 }
 
-function classify(candles: Candle[], market: MarketId): {
+function classify(candles: Candle[], market: MarketId, currency: ScannerItem["currency"]): {
   setups: SetupKind[];
   cautions: CautionKind[];
   score: number;
@@ -246,9 +247,9 @@ function classify(candles: Candle[], market: MarketId): {
     setups,
     cautions,
     score: Math.round(score * 10) / 10,
-    entry: roundPrice(entry, market),
-    target: roundPrice(target, market),
-    stop: roundPrice(stop, market),
+    entry: roundPrice(entry, market, currency),
+    target: roundPrice(target, market, currency),
+    stop: roundPrice(stop, market, currency),
     rewardRisk: Math.round(rewardRisk * 100) / 100,
     riskPct: Math.round(riskPct * 10) / 10,
     lastClose: last.close,
@@ -258,11 +259,23 @@ function classify(candles: Candle[], market: MarketId): {
   };
 }
 
-function liquidityScore(avgVolume: number, lastClose: number, market: MarketId): string {
+function liquidityScore(
+  avgVolume: number,
+  lastClose: number,
+  market: MarketId,
+  currency: ScannerItem["currency"],
+): string {
   const notional = avgVolume * lastClose;
   let score = 4;
   if (market === "crypto") {
-    if (notional >= 5e10) score = 10;
+    if (currency === "USDT") {
+      if (notional >= 1e9) score = 10;
+      else if (notional >= 3e8) score = 9;
+      else if (notional >= 1e8) score = 8;
+      else if (notional >= 3e7) score = 7;
+      else if (notional >= 1e7) score = 6;
+      else score = 5;
+    } else if (notional >= 5e10) score = 10;
     else if (notional >= 2e10) score = 9;
     else if (notional >= 8e9) score = 8;
     else if (notional >= 3e9) score = 7;
@@ -307,21 +320,30 @@ async function krFinancialScore(code: string): Promise<string | null> {
   return `재무 ${Math.min(14, score)}/14`;
 }
 
-async function loadCandles(item: UniverseItem, market: MarketId): Promise<Candle[] | null> {
+async function loadCandles(
+  item: UniverseItem,
+  market: MarketId,
+): Promise<{ candles: Candle[]; currency: ScannerItem["currency"] } | null> {
   try {
-    if (market === "us") return await fetchYahooCandles(item.symbol);
+    if (market === "us") return { candles: await fetchYahooCandles(item.symbol), currency: "USD" };
     if (market === "kr") {
       try {
-        return await fetchNaverCandles(item.krCode ?? item.symbol);
+        return { candles: await fetchNaverCandles(item.krCode ?? item.symbol), currency: "KRW" };
       } catch {
-        if (item.yahoo) return await fetchYahooCandles(item.yahoo);
+        if (item.yahoo) return { candles: await fetchYahooCandles(item.yahoo), currency: "KRW" };
         throw new Error("KR candles failed");
       }
     }
     try {
-      return await fetchUpbitCandles(item.upbit ?? `KRW-${item.symbol}`);
+      return {
+        candles: await fetchBinanceCandles(item.binance ?? `${item.symbol}USDT`),
+        currency: "USDT",
+      };
     } catch {
-      return await fetchBinanceCandles(item.binance ?? `${item.symbol}USDT`);
+      return {
+        candles: await fetchUpbitCandles(item.upbit ?? `KRW-${item.symbol}`),
+        currency: "KRW",
+      };
     }
   } catch {
     return null;
@@ -331,18 +353,19 @@ async function loadCandles(item: UniverseItem, market: MarketId): Promise<Candle
 async function scanMarket(market: MarketId): Promise<ScannerResponse> {
   const universe = market === "us" ? US_UNIVERSE : market === "kr" ? KR_UNIVERSE : CRYPTO_UNIVERSE;
   const loaded = await mapPool(universe, 10, async (item) => {
-    const candles = await loadCandles(item, market);
-    return { item, candles };
+    const loadedCandles = await loadCandles(item, market);
+    return { item, loadedCandles };
   });
 
   const scored: Array<ScannerItem & { avgVolume: number }> = [];
   let scannedCount = 0;
   for (const row of loaded) {
-    if (!row.candles) continue;
+    if (!row.loadedCandles) continue;
     scannedCount += 1;
-    const setup = classify(row.candles, market);
+    const { candles, currency } = row.loadedCandles;
+    const setup = classify(candles, market, currency);
     if (!setup) continue;
-    const last = row.candles[row.candles.length - 1];
+    const last = candles[candles.length - 1];
     const sector =
       market === "us"
         ? row.item.sector
@@ -363,8 +386,8 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
       rewardRisk: setup.rewardRisk,
       riskPct: setup.riskPct,
       sector: market === "us" ? row.item.sector : sector,
-      scoreLabel: liquidityScore(setup.avgVolume, setup.lastClose, market),
-      currency: market === "us" ? "USD" : "KRW",
+      scoreLabel: liquidityScore(setup.avgVolume, setup.lastClose, market, currency),
+      currency,
       lastClose: setup.lastClose,
       changePct: setup.changePct,
       asOf: new Date(last.time).toISOString(),
@@ -397,7 +420,7 @@ async function scanMarket(market: MarketId): Promise<ScannerResponse> {
         ? "미장 재무 원천이 제한되어 확인 가능한 유동성 점수만 표시합니다."
         : market === "kr"
           ? "국장 재무 점수는 네이버 금융 PER·PBR·EPS·배당 지표로 계산합니다."
-          : "코인 유동성 점수는 최근 거래대금 안정성으로 계산합니다.",
+          : "코인 셋업은 바이낸스 USDT 일봉을 우선 사용하며, 가격 통화는 실제 캔들 통화와 일치합니다.",
     ],
   };
 }

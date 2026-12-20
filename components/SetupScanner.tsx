@@ -7,7 +7,7 @@ import type { MarketId } from "@/lib/types";
 const MARKETS: Array<{ id: MarketId; label: string; hint: string }> = [
   { id: "us", label: "미장", hint: "S&P 500 · 나스닥100 · 러셀2000" },
   { id: "kr", label: "국장", hint: "KOSPI · KOSDAQ" },
-  { id: "crypto", label: "코인", hint: "Upbit · Binance 주요 코인" },
+  { id: "crypto", label: "코인", hint: "바이낸스 USDT 기준" },
 ];
 
 const SETUP_FILTERS: Array<SetupKind | "전체셋업"> = [
@@ -35,12 +35,13 @@ function writeAdopted(ids: string[]) {
   localStorage.setItem(ADOPT_KEY, JSON.stringify(ids));
 }
 
-function formatScannerPrice(value: number, market: MarketId): string {
-  if (market === "kr") return `${Math.round(value).toLocaleString("ko-KR")}원`;
-  if (market === "crypto") {
-    if (value >= 1000) return `${Math.round(value).toLocaleString("ko-KR")}원`;
-    if (value >= 1) return value.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return value.toLocaleString("ko-KR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+function formatScannerPrice(value: number, item: ScannerItem): string {
+  if (item.currency === "KRW" || item.market === "kr") {
+    return `${Math.round(value).toLocaleString("ko-KR")}원`;
+  }
+  if (item.currency === "USDT") {
+    const digits = value >= 1000 ? 2 : value >= 1 ? 4 : value >= 0.01 ? 4 : 6;
+    return `${value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} USDT`;
   }
   return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -76,15 +77,15 @@ function SetupCard({
       <div className="plan-grid">
         <div className="plan-box entry">
           <span>진입가</span>
-          <strong className="num">{formatScannerPrice(item.entry, item.market)}</strong>
+          <strong className="num">{formatScannerPrice(item.entry, item)}</strong>
         </div>
         <div className="plan-box target">
           <span>목표가</span>
-          <strong className="num">{formatScannerPrice(item.target, item.market)}</strong>
+          <strong className="num">{formatScannerPrice(item.target, item)}</strong>
         </div>
         <div className="plan-box stop">
           <span>손절가</span>
-          <strong className="num">{formatScannerPrice(item.stop, item.market)}</strong>
+          <strong className="num">{formatScannerPrice(item.stop, item)}</strong>
         </div>
       </div>
       <div className="setup-rr num">
